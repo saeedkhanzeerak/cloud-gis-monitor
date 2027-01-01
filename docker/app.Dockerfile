@@ -1,5 +1,5 @@
 # API and worker. The same image runs both: `gismon api` or `gismon worker`.
-FROM python:3.13-slim AS build
+FROM python:3.15-slim AS build
 WORKDIR /src
 RUN python -m venv /app
 COPY requirements.lock ./
@@ -8,7 +8,7 @@ COPY pyproject.toml README.md ./
 COPY src src
 RUN /app/bin/pip install --no-cache-dir --no-deps .
 
-FROM python:3.13-slim
+FROM python:3.15-slim
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin gismon
 COPY --from=build /app /app
 COPY config /config
