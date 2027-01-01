@@ -6,6 +6,10 @@ updates:
   - package-ecosystem: docker
     directory: /docker
     schedule: {interval: monthly}
+    ignore:
+      # A new major version of PostgreSQL cannot open the existing data directory. It needs a
+      # dump and restore, so it must never arrive as a routine update.
+      - dependency-name: postgis/postgis
   - package-ecosystem: github-actions
     directory: /
     schedule: {interval: monthly}
