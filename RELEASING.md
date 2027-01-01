@@ -53,13 +53,12 @@ Needs `pip install kaggle`, and an API token from <https://www.kaggle.com/settin
 kaggle datasets create -p kaggle/dataset --public
 kaggle datasets status muhammadsaeedakhtar/simulated-gis-fleet-telemetry     # wait for "ready"
 
-# Notebook. It starts private, because "is_private" is true in kernel-metadata.json.
+# Notebook. To look at it first, set "is_private" to true in kernel-metadata.json.
 kaggle kernels push -p kaggle
 kaggle kernels status muhammadsaeedakhtar/gis-fleet-telemetry-anomalies-and-sla
 ```
 
-When the run is complete, read the notebook on Kaggle. Then set `"is_private": false` in
-`kaggle/kernel-metadata.json` and push again, or change it under *Share* on the page.
+When the run is complete, read the notebook on Kaggle. A private one is made public under *Share*.
 
 On the dataset page, add a cover image, and set the update frequency to *Never* under *Metadata*.
 

@@ -199,6 +199,9 @@ Logs are JSON, one object per line, with a request id that is also in the `X-Req
 
 [`kaggle/`](kaggle) has a notebook on 60 days of simulated logs from 12 nodes: outages, slow periods,
 backups and SLA. It compares five anomaly detectors, tuned on one month and scored on the next.
+Read [the notebook](https://www.kaggle.com/code/muhammadsaeedakhtar/gis-fleet-telemetry-anomalies-and-sla)
+or get [the dataset](https://www.kaggle.com/datasets/muhammadsaeedakhtar/simulated-gis-fleet-telemetry)
+on Kaggle, or build both here:
 
 ```bash
 pip install -e ".[notebook]" && python kaggle/build.py --run
