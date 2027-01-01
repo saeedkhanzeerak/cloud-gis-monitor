@@ -1,0 +1,11 @@
+# Only what the two images need
+*
+!config
+!docker/initdb
+!edge
+!scripts
+!src
+!pyproject.toml
+!README.md
+!requirements.lock
+**/__pycache__

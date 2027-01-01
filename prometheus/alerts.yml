@@ -1,0 +1,76 @@
+# Tested by alerts_test.yml:  promtool test rules alerts_test.yml
+groups:
+  # Is the monitor itself working? Without these, silence would look like health.
+  - name: monitor
+    rules:
+      - alert: MonitorUnreachable
+        expr: up{job="gismon"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: The monitor API does not answer, so no other alert can fire.
+      - alert: WorkerStopped
+        expr: gismon_worker_up == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: No worker is running checks. Every status shown is old.
+      - alert: HistoryNotWritten
+        expr: gismon_pending_results > 1000
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} results are waiting in Redis because PostGIS cannot be written."
+
+  - name: nodes
+    rules:
+      # The monitor has already waited for several failures in a row, so no long "for" here.
+      - alert: IncidentOpen
+        expr: gismon_open_incidents{severity="critical"} == 1
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.node }} is down ({{ $labels.check }})."
+      - alert: NodeDegraded
+        expr: gismon_open_incidents{severity="warning"} == 1
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.node }} is degraded ({{ $labels.check }})."
+      - alert: CertificateExpiresSoon
+        expr: gismon_tls_expiry_timestamp_seconds - time() < 14 * 86400
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: "The certificate of {{ $labels.node }} expires in {{ $value | humanizeDuration }}."
+
+  - name: capacity
+    rules:
+      - alert: DiskFullWithinFourDays
+        expr: |
+          predict_linear(gismon_disk_used_percent[6h], 4 * 86400) > 100
+            and gismon_disk_used_percent > 60
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.node }} {{ $labels.check }} will be full within four days at this rate."
+
+  - name: backups
+    rules:
+      - alert: BackupTooOld
+        expr: time() - gismon_backup_last_success_timestamp_seconds > 26 * 3600
+        for: 10m
+        labels: {severity: critical}
+        annotations:
+          summary: "The last good backup of {{ $labels.node }} is {{ $value | humanizeDuration }} old."
+      - alert: RestoreNotTested
+        expr: time() - gismon_restore_test_timestamp_seconds > 15 * 86400
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: "No backup of {{ $labels.node }} has been test-restored for {{ $value | humanizeDuration }}."
+      - alert: WalArchiveStalled
+        expr: time() - gismon_pg_wal_archived_timestamp_seconds > 3600
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.node }} has archived no WAL for {{ $value | humanizeDuration }}, which limits point-in-time restore."

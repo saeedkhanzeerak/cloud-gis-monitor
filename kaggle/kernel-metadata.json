@@ -1,0 +1,13 @@
+{
+  "id": "muhammadsaeedakhtar/gis-fleet-telemetry-anomalies-and-sla",
+  "title": "GIS Fleet Telemetry: Anomalies and SLA",
+  "code_file": "notebook.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": false,
+  "enable_internet": false,
+  "dataset_sources": ["muhammadsaeedakhtar/simulated-gis-fleet-telemetry"],
+  "competition_sources": [],
+  "kernel_sources": []
+}

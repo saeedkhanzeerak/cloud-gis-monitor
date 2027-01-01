@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cloud GIS Monitor</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/vendor/maplibre-gl.css">
+<link rel="stylesheet" href="/static/style.css">
+<script type="module" src="/static/app.js"></script>
+</head>
+<body>
+<main id="panel">
+  <header>
+    <p class="product">Cloud GIS Monitor</p>
+    <h1 id="headline" aria-live="polite">Loading…</h1>
+    <p id="updated" class="quiet"></p>
+  </header>
+  <p id="notice" role="alert" hidden></p>
+
+  <div id="overview">
+    <section id="incidents-section" hidden>
+      <h2>Open incidents</h2>
+      <ul id="incidents" class="rows"></ul>
+    </section>
+    <section>
+      <div class="section-head">
+        <h2>Nodes</h2>
+        <label>Show
+          <select id="filter">
+            <option value="">all</option>
+            <option value="problem">problems</option>
+            <option value="server">servers</option>
+            <option value="edge">edge collectors</option>
+            <option value="service">external services</option>
+          </select>
+        </label>
+      </div>
+      <ul id="nodes" class="rows"></ul>
+    </section>
+  </div>
+
+  <article id="detail" tabindex="-1" hidden></article>
+</main>
+<div id="map" role="region" aria-label="Map of monitored nodes"></div>
+<div id="legend" aria-hidden="true"></div>
+</body>
+</html>

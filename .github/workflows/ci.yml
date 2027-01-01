@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Weekly, because base images and vulnerability data change without a commit.
+    - cron: "17 5 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install ruff
+      - run: ruff check . && ruff format --check .
+      - run: shellcheck -x scripts/*.sh docker/initdb/*.sh
+      - name: Prometheus configuration and alert tests
+        run: |
+          docker run --rm -v "$PWD/prometheus:/p:ro" -w /p --entrypoint promtool prom/prometheus:v3.5.0 \
+            check config prometheus.yml
+          docker run --rm -v "$PWD/prometheus:/p:ro" -w /p --entrypoint promtool prom/prometheus:v3.5.0 \
+            test rules alerts_test.yml
+
+  test:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13", "3.14"]
+    services:
+      postgis:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: gismon_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d gismon_test"
+          --health-interval 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    env:
+      GISMON_TEST_DATABASE_URL: postgresql://gismon:test@localhost:5432/gismon_test
+      GISMON_TEST_REDIS_URL: redis://localhost:6379/9
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: requirements.lock
+      - run: pip install --require-hashes -r requirements.lock
+      - run: pip install -e ".[dev,notebook]"
+      # The backup drills start their own server, so they need the server programs as well.
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q postgresql-16 postgresql-16-postgis-3
+      - name: Create the login that the monitor would have, without superuser rights
+        env:
+          PGPASSWORD: test
+        run: |
+          psql -h localhost -U postgres -d gismon_test -v ON_ERROR_STOP=1 \
+            -c "CREATE ROLE gismon LOGIN PASSWORD 'test'" -c "GRANT pg_monitor TO gismon" \
+            -c "ALTER DATABASE gismon_test OWNER TO gismon" \
+            -c "CREATE EXTENSION IF NOT EXISTS postgis" -c "CREATE EXTENSION pgstattuple"
+      - run: pytest
+
+  images:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/make-env.sh
+      - run: docker compose build
+      - name: No image runs as root
+        run: |
+          for image in gismon-app:local gismon-db:local; do
+            user=$(docker run --rm --entrypoint id "$image" -u)
+            echo "$image runs as uid $user"
+            test "$user" != 0
+          done
+      - name: Start the whole stack
+        run: docker compose --profile demo up -d --wait --wait-timeout 180
+      - name: Smoke test, outage drill and restore drills
+        run: tests/smoke.sh
+      - if: failure()
+        run: docker compose --profile demo --profile pitr logs --tail 200
+      - name: Known vulnerabilities in our Python packages
+        run: |
+          pip install pip-audit
+          pip-audit --disable-pip -r requirements.lock

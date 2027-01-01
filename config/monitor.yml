@@ -1,0 +1,124 @@
+# What to monitor. Check it with:  docker compose run --rm api validate
+#
+# This example watches its own stack, three public GIS services, and four edge collectors.
+# Node positions are only for the map. Those of the stack and the collectors are made up, and
+# those of the public services are approximate.
+
+defaults:
+  interval: 60       # seconds between checks
+  timeout: 10        # seconds before a check counts as down
+  fail_after: 3      # bad results in a row before an incident opens
+  recover_after: 2   # good results in a row before it closes
+
+nodes:
+  - id: core-db
+    name: PostGIS primary
+    kind: server
+    region: eu-central
+    lon: 8.68
+    lat: 50.11
+    checks:
+      - type: postgres
+        interval: 30
+      - type: tables
+        interval: 900
+        timeout: 60
+        min_table_mb: 10
+        warn_bloat_pct: 40
+      - type: disk
+        name: disk-data
+        path: /monitored/pgdata
+      - type: disk
+        name: disk-backups
+        path: /monitored/backups
+      - type: backup
+        interval: 300
+        path: /monitored/backups
+        database: gismon
+
+  - id: core-api
+    name: Monitor API
+    kind: server
+    region: eu-central
+    lon: 4.90
+    lat: 52.37
+    upstream: core-db
+    checks:
+      - type: http
+        interval: 30
+        url: http://api:8000/readyz
+        expect_text: '"database":"ok"'
+
+  # Public services, checked every five minutes out of courtesy. Replace them with your own.
+  - id: esri-sample
+    name: Esri sample server
+    kind: service
+    region: us-west
+    lon: -117.19
+    lat: 34.06
+    checks:
+      - type: arcgis
+        interval: 300
+        url: https://sampleserver6.arcgisonline.com/arcgis/rest/services/USA/MapServer
+        warn_ms: 3000
+
+  - id: usgs-topo
+    name: USGS topographic map
+    kind: service
+    region: us-central
+    lon: -105.12
+    lat: 39.72
+    checks:
+      - type: ogc
+        interval: 300
+        service: WMS
+        url: https://basemap.nationalmap.gov/arcgis/services/USGSTopo/MapServer/WMSServer
+        warn_ms: 3000
+
+  - id: osm-tiles
+    name: OpenStreetMap tiles
+    kind: service
+    region: eu-west
+    lon: -0.13
+    lat: 51.51
+    checks:
+      - type: tile
+        interval: 300
+        url: https://tile.openstreetmap.org/0/0/0.png
+
+  # Edge collectors report in. `docker compose --profile demo up` simulates these four.
+  - id: edge-dubai
+    name: Dubai field collector
+    kind: edge
+    region: me-south
+    lon: 55.27
+    lat: 25.20
+    upstream: core-db
+    checks: [{type: heartbeat, interval: 30, max_age: 120}]
+
+  - id: edge-nairobi
+    name: Nairobi field collector
+    kind: edge
+    region: af-east
+    lon: 36.82
+    lat: -1.29
+    upstream: core-db
+    checks: [{type: heartbeat, interval: 30, max_age: 120}]
+
+  - id: edge-islamabad
+    name: Islamabad field collector
+    kind: edge
+    region: ap-south
+    lon: 73.05
+    lat: 33.68
+    upstream: core-db
+    checks: [{type: heartbeat, interval: 30, max_age: 120}]
+
+  - id: edge-sao-paulo
+    name: São Paulo field collector
+    kind: edge
+    region: sa-east
+    lon: -46.63
+    lat: -23.55
+    upstream: core-db
+    checks: [{type: heartbeat, interval: 30, max_age: 120}]

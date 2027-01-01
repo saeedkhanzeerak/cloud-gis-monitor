@@ -1,0 +1,15 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files: [alerts.yml]
+
+scrape_configs:
+  - job_name: gismon
+    static_configs:
+      - targets: ["api:8000"]
+
+# Alerts show up at http://localhost:9090/alerts. To have them sent, run Alertmanager and add:
+# alerting:
+#   alertmanagers:
+#     - static_configs: [{targets: ["alertmanager:9093"]}]

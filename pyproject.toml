@@ -1,0 +1,60 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "cloud-gis-monitor"
+version = "1.0.0"
+description = "Health, backup and incident monitor for PostGIS, OGC, ArcGIS and tile services, with a live map"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+dependencies = [
+  "cryptography>=43",
+  "fastapi>=0.115",
+  "httpx>=0.27",
+  "prometheus-client>=0.21",
+  "psycopg[binary,pool]>=3.2",
+  "pydantic>=2.9",
+  "pydantic-settings>=2.6",
+  "pyyaml>=6.0",
+  "redis>=5.2",
+  "uvicorn>=0.32",
+]
+
+[project.optional-dependencies]
+dev = ["mapbox-vector-tile>=2.1", "pytest>=8.3", "pytest-asyncio>=0.24", "ruff>=0.8"]
+notebook = [
+  "ipykernel>=6.29",
+  "matplotlib>=3.9",
+  "nbclient>=0.10",
+  "nbformat>=5.10",
+  "pandas>=2.2",
+  "scikit-learn>=1.5",
+]
+
+[project.scripts]
+gismon = "gismon.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/gismon"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "kaggle"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["kaggle/notebook.ipynb"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "S", "ASYNC", "SIM", "RUF", "PTH"]
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S", "ASYNC"]
+"kaggle/build.py" = ["E501"]  # long lines inside notebook cells

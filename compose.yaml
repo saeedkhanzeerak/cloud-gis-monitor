@@ -1,0 +1,217 @@
+# Cloud GIS Monitor. First run scripts/make-env.sh, then: docker compose up -d --build --wait
+name: gismon
+
+x-hardened: &hardened
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: {max-size: 10m, max-file: "5"}
+
+x-app: &app
+  <<: *hardened
+  image: gismon-app:${GISMON_VERSION:-local}
+  build:
+    context: .
+    dockerfile: docker/app.Dockerfile
+  tmpfs: [/tmp]
+  environment: &app-environment
+    GISMON_DATABASE_URL: postgresql://gismon:${GISMON_DB_PASSWORD}@db:5432/gismon
+    GISMON_REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+    GISMON_SECRET_KEY: ${GISMON_SECRET_KEY:?run scripts/make-env.sh first}
+    GISMON_LOG_LEVEL: ${GISMON_LOG_LEVEL:-INFO}
+    GISMON_RETENTION_DAYS: ${GISMON_RETENTION_DAYS:-45}
+
+x-db: &db
+  <<: *hardened
+  image: gismon-db:${GISMON_VERSION:-local}
+  build:
+    context: .
+    dockerfile: docker/db.Dockerfile
+  tmpfs: [/tmp, "/var/run/postgresql:uid=999,gid=999,mode=0775"]
+
+services:
+  db:
+    <<: *db
+    command:
+      - postgres
+      - -clisten_addresses=*
+      - -cwal_level=replica
+      - -carchive_mode=on
+      - -carchive_command=archive-wal.sh %p %f
+      # The most that a point-in-time restore can lose when the disk is gone.
+      - -carchive_timeout=${ARCHIVE_TIMEOUT:-300}
+      - -clog_min_duration_statement=1000
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run scripts/make-env.sh first}
+      POSTGRES_INITDB_ARGS: --data-checksums
+      GISMON_DB_PASSWORD: ${GISMON_DB_PASSWORD:?run scripts/make-env.sh first}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - backups:/backups
+    networks: [data]
+    shm_size: 256m
+    stop_grace_period: 1m
+    healthcheck:
+      # Over TCP: the temporary server of the first start listens on its socket only.
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, gismon, -d, gismon]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 90s
+
+  redis:
+    <<: *hardened
+    image: redis:7-alpine
+    user: redis
+    command:
+      - sh
+      - -c
+      - exec redis-server --requirepass "$$REDIS_PASSWORD" --appendonly yes --maxmemory 512mb --maxmemory-policy noeviction
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?run scripts/make-env.sh first}
+    volumes: [redis:/data]
+    networks: [data]
+    healthcheck:
+      test: [CMD-SHELL, 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    <<: *app
+    command: [api, --host, 0.0.0.0]
+    # Waits for Redis only. Without PostGIS the live map still works, and that is when it is needed.
+    depends_on:
+      redis: {condition: service_healthy}
+    ports: ["${GISMON_BIND:-127.0.0.1}:${GISMON_PORT:-8000}:8000"]
+    volumes: ["./config:/config:ro"]
+    networks: [data, outside]
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request as u; u.urlopen("http://127.0.0.1:8000/readyz", timeout=4)
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  worker:
+    <<: *app
+    command: [worker]
+    # Passwords and tokens of the servers to watch, as NAME=value. Used by dsn_env and token_env.
+    env_file: [{path: targets.env, required: false}]
+    depends_on:
+      redis: {condition: service_healthy}
+    volumes:
+      - ./config:/config:ro
+      # For free disk space and backup manifests. Its user cannot read the files in pgdata.
+      - pgdata:/monitored/pgdata:ro
+      - backups:/monitored/backups:ro
+    networks: [data, outside]
+    healthcheck:
+      test: [CMD, gismon, worker-health]
+      interval: 15s
+      timeout: 8s
+      retries: 3
+      start_period: 30s
+
+  # Its health is visible as the "backup" check of the monitor: age, size and restore test.
+  backup:
+    <<: *db
+    entrypoint: [scheduler.sh]
+    command: []
+    init: true
+    depends_on:
+      db: {condition: service_healthy}
+    environment: &backup-environment
+      PGHOST: db
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      BACKUP_DATABASES: ${BACKUP_DATABASES:-gismon}
+      BACKUP_AT: ${BACKUP_AT:-02:00}
+      KEEP_DAILY: ${KEEP_DAILY:-7}
+      KEEP_WEEKLY: ${KEEP_WEEKLY:-4}
+      KEEP_MONTHLY: ${KEEP_MONTHLY:-6}
+      BASE_EVERY_DAYS: ${BASE_EVERY_DAYS:-7}
+      KEEP_BASE: ${KEEP_BASE:-2}
+      TEST_EVERY_DAYS: ${TEST_EVERY_DAYS:-7}
+    volumes: [backups:/backups]
+    networks: [data]
+
+  prometheus:
+    <<: *hardened
+    image: prom/prometheus:v3.5.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+    ports: ["${GISMON_BIND:-127.0.0.1}:${PROMETHEUS_PORT:-9090}:9090"]
+    volumes:
+      - ./prometheus:/etc/prometheus:ro
+      - prometheus:/prometheus
+    networks: [data, outside]
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:9090/-/ready"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  # docker compose --profile demo up -d      four simulated edge collectors
+  edge-demo:
+    <<: *app
+    profiles: [demo]
+    init: true
+    stop_grace_period: 1s
+    entrypoint: [sh, -c]
+    command:
+      - |
+        for node in edge-dubai edge-nairobi edge-islamabad edge-sao-paulo; do
+          NODE_ID=$$node NODE_TOKEN=$$(gismon token $$node) python /edge/heartbeat.py &
+        done
+        wait
+    environment:
+      <<: *app-environment
+      MONITOR_URL: http://api:8000
+    depends_on:
+      api: {condition: service_healthy}
+    networks: [data]
+
+  # PITR_TIME='2027-01-01 12:30:00+00' docker compose --profile pitr up -d pitr
+  # A copy of the server as it was then, on port 5433. The live one keeps running.
+  pitr:
+    <<: *db
+    profiles: [pitr]
+    restart: "no"
+    entrypoint: [bash, -c]
+    command:
+      - exec restore-pitr.sh --pgdata /pitr/data $${PITR_TIME:+--time "$$PITR_TIME"} --start
+    environment:
+      PITR_TIME: ${PITR_TIME:-}
+    ports: ["127.0.0.1:${PITR_PORT:-5433}:5432"]
+    volumes:
+      - backups:/backups:ro
+      - pitr:/pitr
+    networks: [outside]
+    stop_grace_period: 1m
+    healthcheck:
+      test: [CMD-SHELL, 'psql -XAtq -h 127.0.0.1 -U postgres -c "SELECT pg_is_in_recovery()" | grep -q f']
+      interval: 5s
+      timeout: 3s
+      retries: 60
+
+networks:
+  data:
+    internal: true
+  outside:
+
+volumes:
+  pgdata:
+  backups:
+  redis:
+  prometheus:
+  pitr:

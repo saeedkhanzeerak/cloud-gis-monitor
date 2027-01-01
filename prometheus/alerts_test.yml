@@ -1,0 +1,68 @@
+rule_files: [alerts.yml]
+evaluation_interval: 1m
+
+tests:
+  - name: a healthy stack raises nothing
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gismon"}', values: "1x120"}
+      - {series: gismon_worker_up, values: "1x120"}
+      - {series: gismon_pending_results, values: "3x120"}
+      - {series: 'gismon_disk_used_percent{node="db", check="disk"}', values: "70x120"}
+      - {series: 'gismon_tls_expiry_timestamp_seconds{node="web"}', values: "7776000x120"}
+      - {series: 'gismon_backup_last_success_timestamp_seconds{node="db"}', values: "0x120"}
+      - {series: 'gismon_pg_wal_archived_timestamp_seconds{node="db"}', values: "0+60x120"}
+    promql_expr_test:
+      - {expr: ALERTS, eval_time: 2h, exp_samples: []}
+
+  - name: a stopped worker is noticed after two minutes
+    interval: 1m
+    input_series:
+      - {series: gismon_worker_up, values: "1 1 0x10"}
+    alert_rule_test:
+      - {eval_time: 3m, alertname: WorkerStopped, exp_alerts: []}
+      - eval_time: 5m
+        alertname: WorkerStopped
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: No worker is running checks. Every status shown is old.
+
+  - name: a critical incident alerts at once, a warning after 15 minutes
+    interval: 1m
+    input_series:
+      - {series: 'gismon_open_incidents{node="db", check="postgres", severity="critical"}', values: "1x30"}
+      - {series: 'gismon_open_incidents{node="web", check="http", severity="warning"}', values: "1x30"}
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: IncidentOpen
+        exp_alerts:
+          - exp_labels: {severity: critical, node: db, check: postgres}
+            exp_annotations: {summary: db is down (postgres).}
+      - {eval_time: 10m, alertname: NodeDegraded, exp_alerts: []}
+      - eval_time: 16m
+        alertname: NodeDegraded
+        exp_alerts:
+          - exp_labels: {severity: warning, node: web, check: http}
+            exp_annotations: {summary: web is degraded (http).}
+
+  - name: a growing disk and an old backup
+    interval: 5m
+    input_series:
+      # 0.6 percent an hour from 60%: full in less than three days.
+      - {series: 'gismon_disk_used_percent{node="db", check="disk"}', values: "60+0.05x400"}
+      - {series: 'gismon_backup_last_success_timestamp_seconds{node="db"}', values: "0x400"}
+    alert_rule_test:
+      - eval_time: 10h
+        alertname: DiskFullWithinFourDays
+        exp_alerts:
+          - exp_labels: {severity: warning, node: db, check: disk}
+            exp_annotations:
+              summary: db disk will be full within four days at this rate.
+      - {eval_time: 25h, alertname: BackupTooOld, exp_alerts: []}
+      - eval_time: 28h
+        alertname: BackupTooOld
+        exp_alerts:
+          - exp_labels: {severity: critical, node: db}
+            exp_annotations:
+              summary: The last good backup of db is 1d 4h 0m 0s old.
